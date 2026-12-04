@@ -224,7 +224,7 @@ jobs:
               repo: context.repo.repo,
               title: proposalTitle(VERSION),
               head: BRANCH_NAME,
-              base: 'master',
+              base: 'main',
               body,
               draft: true
             });
