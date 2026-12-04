@@ -2,37 +2,45 @@
 
 ## Intent
 
-Add a repository-local numeric version ledger and an agent skill for CloudMeet Gateway release operations, modeled on `cloudmeet-app-web` where appropriate, while preserving Caddy's signed-tag and maintainer-approval release policy.
+Replace the manual Gateway release proposal/tag path with a controlled automatic GitHub Release workflow. OpenCode should allocate an incrementing version, build the selected commit, publish a GitHub Release, monitor completion, and then prompt the user about deployment.
 
 ## Goals
 
-- Add `deploy/version-ledger.cjs`, its JSON ledger initialized at `2.11.9`, and focused Node.js tests for parsing, incrementing, validation, and idempotent allocation.
-- Add `skills/cloudmeet-gateway-help/SKILL.md` describing version allocation and the existing release proposal workflow without automatically creating tags or GitHub Releases.
-- Change the release proposal workflow's PR base from the removed `master` branch to `main`.
-- Add/extend tests to ensure the proposal targets `main` and the Caddy signing/approval gates remain respected.
+- Reset the local ledger baseline to `0.0.0`; the first new allocation is `0.0.1`.
+- Add a single controlled workflow that serializes allocations, validates the source commit, builds, creates the `vX.Y.Z` tag internally, and publishes only GitHub Release assets.
+- Keep GoReleaser artifact generation; do not publish to Gemfury or Cloudsmith in this automated release path.
+- Update repository release governance and the skill so explicit release requests and bare `@cloudmeet-gateway-help` invocation start one release; explicit status checks remain read-only.
+- Monitor the exact workflow run and verify Release existence before reporting success and prompting whether to deploy. Deployment itself remains a separate, explicit action.
+- Add tests for allocation serialization/idempotency, workflow inputs/permissions/gates, release-only destination, and status-vs-release skill behavior.
 
 ## Non-goals / safety boundaries
 
-- Do not alter Caddy's release verification, signatures, required maintainer approvals, GoReleaser configuration, or release assets.
-- Do not create or push tags, create Releases, dispatch release proposals, or make remote changes as part of implementation.
+- Only the approved GitHub Actions release workflow may create the version tag and GitHub Release; no direct release API or shell tag push from the skill.
+- No maintainer-signed tag or proposal approval is required for this new workflow; workflow permissions must be least-privilege and only cover required tag/Release creation.
+- Publish only GitHub Release assets; do not publish Gemfury/Cloudsmith packages.
+- Do not deploy to a server automatically; after confirmed publication, ask whether the user wants deployment.
+- Never dispatch on explicit status-only queries. Bare skill invocation is authorization for one public release run, as approved by the user.
 - Do not add dependencies unless the existing repository already supplies them.
 
 ## Approaches considered
 
-1. Copy the App Web workflow that automatically allocates, builds, and publishes a GitHub Release. Rejected: conflicts with `AGENTS.md` and Caddy's signed-tag/approval process.
-2. Add only a ledger and skill, leaving the proposal workflow untouched. Rejected: proposal PR creation still targets the deleted `master` branch.
-3. Add a standalone, tested ledger and a policy-aware skill, and minimally correct the proposal workflow base to `main`. Selected: supplies version allocation while preserving the existing approval and signed-tag controls.
+1. Keep manual proposal approval and maintainer signed tags. Rejected: conflicts with the user-approved automatic release requirement.
+2. Upload Actions artifacts without GitHub Release. Rejected: user selected GitHub Releases.
+3. Add one serial, manually dispatched GitHub Actions workflow that owns allocation, build, automatic tag and GitHub Release, while the skill only dispatches/monitors it. Selected: centralizes privileged operations in CI, prevents local workflow races, and preserves a clear user-visible completion gate.
 
 ## Design details
 
-- Ledger schema follows the reference's schema version and allocation metadata. Initial `lastVersion` is `2.11.9`; allocation is idempotent by workflow/run ID and increments patch with safe integer overflow handling.
-- Tests use Node's built-in test runner and temporary directories; no production dependency is added.
-- The Gateway skill documents the repository path `stevenzxs/cloudmeet-gateway`, the `release-proposal.yml` inputs (`version`, `commit_hash`), the manual signed-tag requirement, maintainer approval gate, and prohibition on direct release/tag creation.
-- On an explicit release request, the skill may dispatch `release-proposal.yml` exactly once to create a proposal PR, then stops for maintainer review. A status-only request never dispatches.
-- The ledger returns numeric `X.Y.Z`; as a proposal input the skill formats it as `vX.Y.Z` and verifies the candidate commit and unused version before dispatch. The ledger does not override existing Caddy release/version history.
-- Only the workflow's proposal PR base changes to `main`; no release trigger or behavior changes.
+- The ledger baseline is `0.0.0`. The workflow allocates monotonically (`0.0.1`, `0.0.2`, …) under a concurrency group; allocation history and retry behavior must be idempotent per workflow run.
+- The workflow validates that the requested commit is a full SHA reachable from the selected allowed branch and refuses an existing tag/release collision.
+- The workflow builds from that exact commit/version, creates the version tag with its `GITHUB_TOKEN`, and creates a non-draft GitHub Release with generated assets and notes. It does not invoke Gemfury/Cloudsmith publishing steps.
+- The skill dispatches `gateway-release.yml` at most once per user request, identifies the exact run, monitors it to a terminal state, then verifies the release URL exists before claiming success.
+- Bare `@cloudmeet-gateway-help` starts a release. Explicit status-only requests only inspect existing runs/releases. After success, the skill asks whether to deploy; it never deploys without a separate user confirmation.
+- Update `AGENTS.md` release rules to authorize only this workflow for automated tag/Release creation and prohibit direct/manual skill-side publication.
+- Update both repository skill and `C:\Users\ZL\.config\opencode\skills\cloudmeet-gateway-help\SKILL.md` so runtime behavior matches the shipped workflow.
 
 ## Builder choices
 
-- Exact script API and CLI output format, following the reference implementation unless Gateway conventions require a small adjustment.
-- Skill instructions should default to inspection and proposal preparation; actual workflow dispatch requires an explicit release request and must still follow repository policy.
+- Workflow name: `.github/workflows/gateway-release.yml`; `workflow_dispatch` accepts required `commit_sha` and optional `source_branch` defaulting to `main`.
+- Workflow output summary exposes numeric version, tag, commit SHA, and Release URL; run URL is obtained from the Actions API.
+- Workflow's `contents: write` permission is scoped to release job only. Build steps use pinned actions consistent with repository policy.
+- Existing `release.yml` tag-triggered publishing behavior must be reviewed for duplicate execution; workflow architecture must ensure one build/publish path per generated tag, not two competing pipelines.
