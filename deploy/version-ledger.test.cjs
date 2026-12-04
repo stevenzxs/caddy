@@ -63,6 +63,13 @@ test('release tag sequence increments the highest numeric v0.0 tag', () => {
   })
 })
 
+test('release tag sequence advances to 0.0.2 after the orphaned v0.0.1 tag', () => {
+  const tags = [{ name: 'v0.0.1', commitSha: 'a'.repeat(40), message: 'Release v0.0.1', published: false }]
+  assert.deepEqual(selectReleaseVersion({ tags, runId: 'retry-run', commitSha: 'b'.repeat(40) }), {
+    version: '0.0.2', tag: 'v0.0.2', resumed: false
+  })
+})
+
 test('release tag sequence resumes a same-run tag only for the same commit', () => {
   const commitSha = 'c'.repeat(40)
   const tags = [{ name: 'v0.0.4', commitSha, message: 'Release v0.0.4\n\nworkflow-run:42' }]

@@ -38,6 +38,10 @@ test('automated release creates GitHub release assets without external package p
   const goreleaserConfig = fs.readFileSync(path.join(__dirname, '..', '.goreleaser.yml'), 'utf8')
   assert.match(goreleaserConfig, /-replace=github\.com\/caddyserver\/caddy\/v2=/)
   assert.match(goreleaserConfig, /snapshot:\n  version_template: "\{\{ \.Env\.GORELEASER_VERSION \}\}"/)
+  const windowsResourceHook = goreleaserConfig.split('\n').find(line => line.includes('XCADDY_SKIP_BUILD=1'))
+  assert.match(windowsResourceHook, /for a in amd64 arm64/)
+  assert.match(windowsResourceHook, /xcaddy build --with github\.com\/caddyserver\/caddy\/v2=\./)
+  assert.doesNotMatch(windowsResourceHook, /xcaddy build \{\{\.Env\.TAG\}\}/)
   assert.doesNotMatch(workflowText, /GEMFURY_PUSH_TOKEN|CLOUDSMITH_API_KEY/)
 })
 
