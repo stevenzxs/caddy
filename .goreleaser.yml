@@ -1,5 +1,8 @@
 version: 2
 
+snapshot:
+  version_template: "{{ .Env.GORELEASER_VERSION }}"
+
 before:
   hooks:
     # The build is done in this particular way to build Caddy in a designated directory named in .gitignore.
@@ -18,6 +21,9 @@ before:
     # GoReleaser doesn't seem to offer {{.Tag}} at this stage, so we have to embed it into the env
     # so we run: TAG=$(git describe --abbrev=0) goreleaser release --rm-dist --skip-publish --skip-validate
     - go mod edit -require=github.com/caddyserver/caddy/v2@{{.Env.TAG}} ./caddy-build/go.mod
+    # Build against the checked-out source: Gateway's v0.0.x release tags are
+    # not upstream Caddy module versions and therefore cannot be fetched.
+    - go mod edit -replace=github.com/caddyserver/caddy/v2=.. ./caddy-build/go.mod
     # as of Go 1.16, `go` commands no longer automatically change go.{mod,sum}. We now have to explicitly
     # run `go mod tidy`. The `/bin/sh -c '...'` is because goreleaser can't find cd in PATH without shell invocation.
     - /bin/sh -c 'cd ./caddy-build && go mod tidy'

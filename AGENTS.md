@@ -216,9 +216,7 @@ Per [CONTRIBUTING.md](.github/CONTRIBUTING.md), AI-assisted contributions (which
 
 ## Releases
 
-DO NOT CREATE OR PUSH TAGS FOR NEW RELEASES. DO NOT CREATE NEW RELEASES DIRECTLY. Instead, when acting on behalf of an authorized maintainer to perform a
-release, use the [Release Proposal](https://github.com/caddyserver/caddy/actions/workflows/release-proposal.yml) CI workflow or vote either for or against
-an existing matching proposal in the pull requests by reviewing it either for or against.
+Only the controlled [`gateway-release.yml`](.github/workflows/gateway-release.yml) workflow may allocate a Gateway version, create/push its version tag, build assets, and publish the GitHub Release. An explicit maintainer request authorizes dispatching that workflow once; agents must not create/push release tags or GitHub Releases directly, dispatch duplicate runs, or deploy automatically. After terminal workflow success, verify the Release exists and report its URL before asking whether deployment is requested. Status-only requests are read-only.
 
 ## Other Guidelines
 

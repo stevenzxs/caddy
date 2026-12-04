@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Ledger baseline is `0.0.0`; first allocation is `0.0.1`.
-- Each release workflow run allocates at most one version; retries of that same run must be idempotent.
+- Each release workflow run allocates at most one version; retries of that same run must be idempotent. Durable allocation history is the workflow-created `v0.0.x` tag sequence, not a direct CI commit to protected `main`.
 - Only the designated workflow may create a version tag and GitHub Release; skill-side/direct API or shell publication is forbidden.
 - Publish only GitHub Release assets; do not publish to Gemfury or Cloudsmith.
 - Bare `@cloudmeet-gateway-help` is authorization for one public release run; explicit status-only requests are read-only.
@@ -76,9 +76,9 @@ Expected: trigger/input/permission/destination contract assertions pass.
 - Existing allocator API remains `allocate({ ledgerPath, runId, now }): Promise<{ version, ledger }>`.
 - Workflow concurrency group serializes all allocation-and-publication runs; workflow run ID is the idempotency key.
 
-- [ ] **Step 1: Add tests for `0.0.0 → 0.0.1` and workflow-run idempotency**
+- [ ] **Step 1: Add tests for `0.0.0 → 0.0.1` and tag-sequence allocation**
 
-Assert the first allocation yields `0.0.1`, same run ID returns the same version after a later allocation, and the workflow declares a repository-wide non-canceling concurrency group covering allocation through publication.
+Assert the baseline allocates `0.0.1`, existing `v0.0.1` allocates `0.0.2`, unrelated historical tags such as `v2.11.9` do not change this selected `0.0.x` sequence, and the workflow declares a repository-wide non-canceling concurrency group covering allocation through publication. The created tag is durable allocation state; no workflow step writes the ledger file to `main`.
 
 - [ ] **Step 2: Run focused tests and verify new baseline assertions fail**
 
@@ -119,7 +119,7 @@ Expected: FAIL until the workflow implements those contracts.
 
 - [ ] **Step 3: Implement least-privilege automated release job**
 
-Allocate once with `${{ github.run_id }}`, check tag/release collisions, checkout the verified SHA, run existing GoReleaser build/signing/asset generation needed for GitHub Release only, create and push the tag using `GITHUB_TOKEN`, and create/publish the GitHub Release. Remove Gemfury and Cloudsmith publishing steps from this path. Preserve pinned third-party action references.
+Allocate once with `${{ github.run_id }}`, check tag/release collisions, checkout the verified SHA, run GoReleaser snapshot build/signing/asset generation with the allocated version explicitly set (do not infer version from upstream Caddy tags), create and push the tag using `GITHUB_TOKEN`, and upload generated non-package artifacts to this repository's GitHub Release. Exclude `.deb` package artifacts; do not run external registry publishers. Preserve pinned third-party action references.
 
 - [ ] **Step 4: Define safe partial-failure recovery**
 

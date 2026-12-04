@@ -21,6 +21,43 @@ function nextVersion(version) {
   throw new RangeError('Version has reached the maximum supported value')
 }
 
+function selectReleaseVersion({ tags, runId, commitSha }) {
+  if (!Array.isArray(tags) || typeof runId !== 'string' || !runId || !/^[0-9a-f]{40}$/.test(commitSha ?? '')) {
+    throw new TypeError('tags, runId, and a full lowercase commit SHA are required')
+  }
+  const resumed = tags.filter(tag => typeof tag !== 'string' && tag &&
+    typeof tag.message === 'string' &&
+    tag.message.split(/\r?\n/).includes(`workflow-run:${runId}`))
+  if (resumed.length > 1) throw new Error(`Multiple release tags were created by workflow run ${runId}`)
+  if (resumed.length === 1) {
+    const tag = resumed[0]
+    if (tag.commitSha !== commitSha) throw new Error(`Existing release tag ${tag.name} points to a different commit`)
+    const match = typeof tag.name === 'string' && tag.name.match(/^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/)
+    if (!match) throw new Error(`Existing release tag ${tag.name} is malformed`)
+    if (tag.published) return { version: tag.name.slice(1), tag: tag.name, resumed: true, alreadyPublished: true }
+    return { version: tag.name.slice(1), tag: tag.name, resumed: true }
+  }
+  const versions = []
+  for (const tag of tags) {
+    const name = typeof tag === 'string' ? tag : tag?.name
+    if (typeof name !== 'string' || !name.startsWith('v0.0.')) continue
+    const match = name.match(/^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/)
+    if (!match) throw new Error(`invalid v0.0 tag: ${name}`)
+    versions.push(name.slice(1))
+  }
+  const latest = versions.sort((a, b) => {
+    const left = parseVersion(a)
+    const right = parseVersion(b)
+    return left[2] - right[2]
+  }).at(-1) ?? '0.0.0'
+  const latestTag = tags.find(tag => (typeof tag === 'string' ? tag : tag?.name) === `v${latest}`)
+  if (latestTag && typeof latestTag !== 'string' && latestTag.message.split(/\r?\n/).some(line => line.startsWith('workflow-run:')) && !latestTag.published) {
+    throw new Error(`unrecovered release tag ${latestTag.name} belongs to another workflow run`)
+  }
+  const version = nextVersion(latest)
+  return { version, tag: `v${version}`, resumed: false }
+}
+
 function validateLedger(ledger) {
   if (!ledger || ledger.schemaVersion !== 1) throw new Error('Unsupported or missing version ledger schemaVersion')
   parseVersion(ledger.lastVersion)
@@ -80,4 +117,4 @@ if (require.main === module) main(process.argv.slice(2)).catch(error => {
   process.exitCode = 1
 })
 
-module.exports = { allocate, nextVersion, parseVersion }
+module.exports = { allocate, nextVersion, parseVersion, selectReleaseVersion }

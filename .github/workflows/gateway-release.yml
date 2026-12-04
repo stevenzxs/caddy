@@ -1,0 +1,238 @@
+name: Gateway Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit_sha:
+        description: 'Full commit SHA to build and release'
+        required: true
+        type: string
+      source_branch:
+        description: 'Allowed source branch containing the commit'
+        required: false
+        default: main
+        type: string
+
+concurrency:
+  group: gateway-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  GOTOOLCHAIN: local
+
+jobs:
+  release:
+    name: Allocate, build, and publish GitHub Release
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: write
+    outputs:
+      version: ${{ steps.allocate.outputs.version }}
+      tag: ${{ steps.allocate.outputs.tag }}
+      already_published: ${{ steps.allocate.outputs.already_published }}
+      release_url: ${{ steps.publish.outputs.url }}
+      commit_sha: ${{ steps.source.outputs.sha }}
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        with:
+          egress-policy: audit
+
+      - name: Validate dispatch inputs
+        env:
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          SOURCE_BRANCH: ${{ inputs.source_branch }}
+        run: |
+          if [[ ! "$COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "commit_sha must be a full lowercase 40-character SHA"
+            exit 1
+          fi
+          if [[ ! "$SOURCE_BRANCH" =~ ^(main|[0-9]+\.[0-9]+\.x)$ ]]; then
+            echo "source_branch must be main or a numeric maintenance branch"
+            exit 1
+          fi
+
+      - name: Checkout requested source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit_sha }}
+          fetch-depth: 0
+
+      - name: Verify commit belongs to selected branch
+        id: source
+        env:
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          SOURCE_BRANCH: ${{ inputs.source_branch }}
+        run: |
+          git fetch origin "$SOURCE_BRANCH"
+          if ! git merge-base --is-ancestor "$COMMIT_SHA" "origin/$SOURCE_BRANCH"; then
+            echo "Requested commit is not reachable from $SOURCE_BRANCH"
+            exit 1
+          fi
+          ACTUAL_SHA=$(git rev-parse HEAD)
+          if [[ "$ACTUAL_SHA" != "$COMMIT_SHA" ]]; then
+            echo "Checkout SHA mismatch: expected $COMMIT_SHA, got $ACTUAL_SHA"
+            exit 1
+          fi
+          echo "sha=$ACTUAL_SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Allocate version
+        id: allocate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT_SHA: ${{ steps.source.outputs.sha }}
+        run: |
+          git fetch --tags --force origin
+          node -e '
+            const fs = require("node:fs")
+            const { selectReleaseVersion } = require("./deploy/version-ledger.cjs")
+            const tags = fs.readFileSync(process.argv[1], "utf8").split("\n").filter(Boolean).map(line => {
+              const [name, objectSha] = line.split(" ")
+              const message = require("node:child_process").execFileSync("git", ["for-each-ref", "--format=%(contents)", `refs/tags/${name}`], { encoding: "utf8" }).trim()
+              const commitSha = require("node:child_process").execFileSync("git", ["rev-list", "-n", "1", name], { encoding: "utf8" }).trim()
+              return { name, objectSha, message, commitSha }
+            })
+            const { execFileSync } = require("node:child_process")
+            const pages = JSON.parse(execFileSync("gh", ["api", "--paginate", "--slurp", `repos/${process.env.GITHUB_REPOSITORY}/releases?per_page=100`], { encoding: "utf8" }))
+            if (!Array.isArray(pages) || pages.some(page => !Array.isArray(page))) throw new Error("GitHub releases API did not return a paginated list")
+            const publishedTags = new Set(pages.flat().map(release => release.tag_name))
+            for (const tag of tags) tag.published = publishedTags.has(tag.name)
+            const result = selectReleaseVersion({ tags, runId: process.env.GITHUB_RUN_ID, commitSha: process.env.COMMIT_SHA })
+            fs.writeFileSync(process.argv[2], JSON.stringify(result))
+          ' <(git tag -l 'v*' | while read -r tag; do printf '%s %s\n' "$tag" "$(git rev-parse "$tag")"; done) "$RUNNER_TEMP/release-selection.json"
+          VERSION=$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).version' "$RUNNER_TEMP/release-selection.json")
+          TAG=$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).tag' "$RUNNER_TEMP/release-selection.json")
+          RESUMED=$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).resumed' "$RUNNER_TEMP/release-selection.json")
+          ALREADY_PUBLISHED=$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).alreadyPublished === true' "$RUNNER_TEMP/release-selection.json")
+          echo "resumed=$RESUMED" >> "$GITHUB_OUTPUT"
+          echo "already_published=$ALREADY_PUBLISHED" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Selected $TAG (resumed=$RESUMED)"
+
+      - name: Reject conflicting existing release
+        if: steps.allocate.outputs.resumed != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.allocate.outputs.tag }}
+        run: |
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            echo "Tag $TAG already exists; refusing to publish"
+            exit 1
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; refusing to publish"
+            exit 1
+          fi
+
+      - name: Install Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '~1.27.0'
+          check-latest: true
+
+      - name: Fetch tags
+        run: git fetch --tags --force
+
+      - name: Prepare release metadata
+        if: steps.allocate.outputs.already_published != 'true'
+        id: metadata
+        env:
+          TAG: ${{ steps.allocate.outputs.tag }}
+          COMMIT_SHA: ${{ steps.source.outputs.sha }}
+          GH_TOKEN: ${{ github.token }}
+          NOTES_FILE: ${{ runner.temp }}/release-notes.md
+        run: |
+          .github/scripts/release-notes.sh "$TAG" "$COMMIT_SHA" "" > "$NOTES_FILE"
+          echo "short_sha=$(git rev-parse --short "$COMMIT_SHA")" >> "$GITHUB_OUTPUT"
+
+      - name: Install Cosign
+        if: steps.allocate.outputs.already_published != 'true'
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+        with:
+          cosign-release: 'v2.6.5'
+
+      - name: Install Syft
+        if: steps.allocate.outputs.already_published != 'true'
+        uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # main
+
+      - name: Install xcaddy
+        if: steps.allocate.outputs.already_published != 'true'
+        run: go install github.com/caddyserver/xcaddy/cmd/xcaddy@latest
+
+      - name: Create version tag
+        if: steps.allocate.outputs.resumed != 'true'
+        env:
+          TAG: ${{ steps.allocate.outputs.tag }}
+          COMMIT_SHA: ${{ steps.source.outputs.sha }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" "$COMMIT_SHA" -m "Release $TAG" -m "workflow-run:$GITHUB_RUN_ID"
+          git push origin "refs/tags/$TAG"
+
+      - name: Run GoReleaser for GitHub Release assets
+        if: steps.allocate.outputs.already_published != 'true'
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: latest
+          args: release --clean --timeout 60m --snapshot --release-notes ${{ runner.temp }}/release-notes.md --config .goreleaser.yml
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.allocate.outputs.tag }}
+          GORELEASER_VERSION: ${{ steps.allocate.outputs.version }}
+          COSIGN_EXPERIMENTAL: 1
+
+      - name: Publish GitHub Release and report URL
+        id: publish
+        if: steps.allocate.outputs.already_published != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.allocate.outputs.tag }}
+          VERSION: ${{ steps.allocate.outputs.version }}
+          COMMIT_SHA: ${{ steps.source.outputs.sha }}
+        run: |
+          mapfile -t ASSETS < <(find dist -maxdepth 1 -type f ! -name '*.deb' -print | sort)
+          if ((${#ASSETS[@]} == 0)); then
+            echo "No GitHub release assets were generated"
+            exit 1
+          fi
+          gh release create "$TAG" "${ASSETS[@]}" --title "Caddy $VERSION" --notes-file "$RUNNER_TEMP/release-notes.md" --target "$COMMIT_SHA"
+          URL=$(gh release view "$TAG" --json url --jq .url)
+          test -n "$URL"
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Gateway release published"
+            echo "- Version: $VERSION"
+            echo "- Tag: $TAG"
+            echo "- Commit: $COMMIT_SHA"
+            echo "- Release: $URL"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify existing release on retry
+        if: steps.allocate.outputs.already_published == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.allocate.outputs.tag }}
+          COMMIT_SHA: ${{ steps.source.outputs.sha }}
+          VERSION: ${{ steps.allocate.outputs.version }}
+        run: |
+          RELEASE=$(gh release view "$TAG" --json url,tagName)
+          test "$(jq -r .tagName <<< "$RELEASE")" = "$TAG"
+          TAG_COMMIT=$(git rev-list -n 1 "$TAG")
+          test "$TAG_COMMIT" = "$COMMIT_SHA"
+          {
+            echo "## Gateway release already published"
+            echo "- Version: $VERSION"
+            echo "- Tag: $TAG"
+            echo "- Commit: $COMMIT_SHA"
+            echo "- Release: $(jq -r .url <<< "$RELEASE")"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Add final deployment handoff
+        if: success()
+        run: echo 'Release completed. Deployment is not automatic; request deployment separately.' >> "$GITHUB_STEP_SUMMARY"
