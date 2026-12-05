@@ -67,25 +67,82 @@ function validateLedger(ledger) {
     throw new Error('Invalid lastAllocation metadata in version ledger')
   }
   if (ledger.allocations != null && (!Array.isArray(ledger.allocations) || ledger.allocations.some(item =>
-    !item || typeof item.runId !== 'string' || typeof item.allocatedAt !== 'string' || typeof item.version !== 'string'))) {
+    !item || typeof item.runId !== 'string' || typeof item.allocatedAt !== 'string' || typeof item.version !== 'string' ||
+    !Number.isFinite(Date.parse(item.allocatedAt)) || (item.commitSha != null && !/^[0-9a-f]{40}$/.test(item.commitSha))))) {
     throw new Error('Invalid allocations history in version ledger')
+  }
+  for (const allocation of ledger.allocations ?? []) parseVersion(allocation.version)
+}
+
+async function withLedgerLock(ledgerPath, operation) {
+  const lockPath = `${ledgerPath}.lock`
+  let lock
+  while (!lock) {
+    try {
+      lock = await fs.open(lockPath, 'wx')
+      await lock.writeFile(JSON.stringify({ pid: process.pid, createdAt: Date.now() }))
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error
+      const lockContent = await fs.readFile(lockPath, 'utf8').catch(statError => {
+        if (statError.code === 'ENOENT') return null
+        throw statError
+      })
+      if (lockContent === null) continue
+      const { pid, createdAt } = JSON.parse(lockContent)
+      if (!Number.isInteger(pid) || !Number.isFinite(createdAt)) throw new Error('Invalid version ledger lock file')
+      let alive = true
+      try {
+        process.kill(pid, 0)
+      } catch (processError) {
+        if (processError.code === 'ESRCH') alive = false
+        else throw processError
+      }
+      if (!alive && Date.now() - createdAt > 5000) {
+        await fs.rm(lockPath, { force: true })
+        continue
+      }
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+  }
+  try {
+    return await operation()
+  } finally {
+    await lock.close()
+    await fs.rm(lockPath, { force: true })
   }
 }
 
-async function allocate({ ledgerPath, runId, now }) {
+async function allocateNextVersion({ ledgerPath, runId = 'local', commitSha, now = new Date().toISOString() }) {
   if (!ledgerPath || typeof runId !== 'string' || !runId || typeof now !== 'string' || !Number.isFinite(Date.parse(now))) {
     throw new TypeError('ledgerPath, runId, and a valid ISO timestamp are required')
   }
-  const ledger = JSON.parse(await fs.readFile(ledgerPath, 'utf8'))
-  validateLedger(ledger)
-  const allocations = ledger.allocations ?? (ledger.lastAllocation
-    ? [{ ...ledger.lastAllocation, version: ledger.lastVersion }]
-    : [])
-  const existing = allocations.find(allocation => allocation.runId === runId)
-  if (existing) return { version: existing.version, ledger: { ...ledger, allocations } }
-  const version = nextVersion(ledger.lastVersion)
-  const lastAllocation = { runId, allocatedAt: now }
-  const updated = { ...ledger, lastVersion: version, lastAllocation, allocations: [...allocations, { ...lastAllocation, version }] }
+  if (commitSha != null && !/^[0-9a-f]{40}$/.test(commitSha)) throw new TypeError('commitSha must be a full lowercase 40-character SHA')
+  return withLedgerLock(ledgerPath, async () => {
+    const ledger = JSON.parse(await fs.readFile(ledgerPath, 'utf8'))
+    validateLedger(ledger)
+    const allocations = ledger.allocations ?? (ledger.lastAllocation
+      ? [{ ...ledger.lastAllocation, version: ledger.lastVersion }]
+      : [])
+    const existing = allocations.find(allocation => allocation.runId === runId)
+    if (existing) {
+      if (existing.commitSha && commitSha && existing.commitSha !== commitSha) throw new Error(`Workflow run ${runId} is already allocated to a different commit`)
+      if (!existing.commitSha && commitSha) {
+        existing.commitSha = commitSha
+        const updated = { ...ledger, allocations }
+        await persistLedger(ledgerPath, updated)
+        return { version: existing.version, ledger: updated }
+      }
+      return { version: existing.version, ledger: { ...ledger, allocations } }
+    }
+    const version = nextVersion(ledger.lastVersion)
+    const lastAllocation = { runId, allocatedAt: now }
+    const updated = { ...ledger, lastVersion: version, lastAllocation, allocations: [...allocations, { ...lastAllocation, version, ...(commitSha ? { commitSha } : {}) }] }
+    await persistLedger(ledgerPath, updated)
+    return { version, ledger: updated }
+  })
+}
+
+async function persistLedger(ledgerPath, updated) {
   const temporary = `${ledgerPath}.${process.pid}.${randomUUID()}.tmp`
   try {
     await fs.writeFile(temporary, `${JSON.stringify(updated, null, 2)}\n`, { flag: 'wx' })
@@ -94,7 +151,6 @@ async function allocate({ ledgerPath, runId, now }) {
     await fs.rm(temporary, { force: true }).catch(() => {})
     throw error
   }
-  return { version, ledger: updated }
 }
 
 async function main(args) {
@@ -106,7 +162,7 @@ async function main(args) {
   if (!options.ledger || !options['run-id'] || !options.output) {
     throw new Error('Usage: node deploy/version-ledger.cjs --ledger=PATH --run-id=ID --output=PATH')
   }
-  const result = await allocate({ ledgerPath: options.ledger, runId: options['run-id'], now: new Date().toISOString() })
+  const result = await allocateNextVersion({ ledgerPath: options.ledger, runId: options['run-id'], commitSha: options['commit-sha'], now: new Date().toISOString() })
   await fs.mkdir(path.dirname(path.resolve(options.output)), { recursive: true })
   await fs.writeFile(options.output, `${JSON.stringify(result, null, 2)}\n`)
   console.log(JSON.stringify(result))
@@ -117,4 +173,4 @@ if (require.main === module) main(process.argv.slice(2)).catch(error => {
   process.exitCode = 1
 })
 
-module.exports = { allocate, nextVersion, parseVersion, selectReleaseVersion }
+module.exports = { allocateNextVersion, nextVersion, parseVersion }

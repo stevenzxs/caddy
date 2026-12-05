@@ -12,32 +12,45 @@ test('automated release workflow is manually dispatchable and not tag-triggered'
   assert.match(workflowText, /^      source_branch:\n        description:.*\n        required: false\n        default: main\n        type: string/m)
 })
 
+test('version ledger starts after the existing orphaned v0.0.1 tag', () => {
+  const ledger = JSON.parse(fs.readFileSync(path.join(__dirname, 'version-ledger.json'), 'utf8'))
+  assert.equal(ledger.lastVersion, '0.0.1')
+})
+
 test('automated release serializes whole runs without canceling publishers', () => {
   assert.match(workflowText, /^concurrency:\n  group: gateway-release\n  cancel-in-progress: false/m)
 })
 
-test('same-run retry verifies an existing release and skips rebuilding when already published', () => {
-  assert.match(workflowText, /gh release view "\$TAG" --json url,tagName/)
-  assert.match(workflowText, /alreadyPublished/)
-  assert.match(workflowText, /steps\.allocate\.outputs\.already_published == 'true'/)
-  assert.match(workflowText, /\["api", "--paginate", "--slurp", `repos\/\$\{process\.env\.GITHUB_REPOSITORY\}\/releases\?per_page=100`\]/)
-  assert.match(workflowText, /if \(!Array\.isArray\(pages\) \|\| pages\.some\(page => !Array\.isArray\(page\)\)\) throw/)
-  assert.match(workflowText, /TAG_COMMIT=\$\(git rev-list -n 1 "\$TAG"\)/)
-  assert.doesNotMatch(workflowText, /targetCommitish/)
+test('release allocates from the committed ledger and preserves run allocation on retry', () => {
+  assert.match(workflowText, /version-ledger\.cjs --ledger=deploy\/version-ledger\.json --run-id=.*--commit-sha=/)
+  assert.match(workflowText, /git add deploy\/version-ledger\.json/)
+  assert.match(workflowText, /git push origin HEAD:main/)
+  assert.match(workflowText, /permissions:[\s\S]*?contents: write/)
+  assert.match(workflowText, /contents: write/)
+  assert.match(workflowText, /name: Validate requested source before allocation[\s\S]*?name: Allocate release version/)
+  assert.match(workflowText, /allocation_commit_sha: \$\{\{ steps\.commit\.outputs\.allocation_commit_sha \}\}/)
+  assert.match(workflowText, /name: Commit allocated version[\s\S]*?git push origin HEAD:main[\s\S]*?build:/)
+  assert.doesNotMatch(workflowText, /git fetch --tags|git tag -l|git rev-parse "\$TAG"/)
 })
 
-test('automated release creates GitHub release assets without external package publishing', () => {
+test('automated release builds a snapshot and publishes assets to this repository without manual tag commands', () => {
   assert.match(workflowText, /goreleaser-action/)
   assert.match(workflowText, /gh release create/)
   assert.match(workflowText, /--snapshot/)
   assert.match(workflowText, /! -name '\*\.deb'/)
-  assert.match(workflowText, /GORELEASER_VERSION: \$\{\{ steps\.allocate\.outputs\.version \}\}/)
+  assert.match(workflowText, /GORELEASER_VERSION: \$\{\{ needs\.allocate\.outputs\.version \}\}/)
+  assert.match(workflowText, /--target "\$COMMIT_SHA"/)
+  assert.match(workflowText, /RELEASE_REPOSITORY: stevenzxs\/cloudmeet-gateway/)
+  assert.match(workflowText, /gh api "repos\/\$RELEASE_REPOSITORY\/releases\/tags\/\$TAG"/)
+  assert.match(workflowText, /GitHub creates the tag automatically/)
+  assert.doesNotMatch(workflowText, /git tag|refs\/tags/)
   assert.match(workflowText, /id-token: write/)
   const releaseNotesScript = fs.readFileSync(path.join(__dirname, '..', '.github', 'scripts', 'release-notes.sh'), 'utf8')
   assert.match(releaseNotesScript, /releases\/generate-notes/)
   const goreleaserConfig = fs.readFileSync(path.join(__dirname, '..', '.goreleaser.yml'), 'utf8')
   assert.match(goreleaserConfig, /-replace=github\.com\/caddyserver\/caddy\/v2=/)
   assert.match(goreleaserConfig, /snapshot:\n  version_template: "\{\{ \.Env\.GORELEASER_VERSION \}\}"/)
+  assert.doesNotMatch(goreleaserConfig, /release:\n  github:\n    owner: caddyserver/)
   const windowsResourceHook = goreleaserConfig.split('\n').find(line => line.includes('XCADDY_SKIP_BUILD=1'))
   assert.match(windowsResourceHook, /for a in amd64 arm64/)
   assert.match(windowsResourceHook, /xcaddy build --with github\.com\/caddyserver\/caddy\/v2=\./)
@@ -63,7 +76,7 @@ test('fork releases do not trigger upstream downstream-release dispatches', () =
 })
 
 test('repository skill authorizes only the workflow release path and asks before deployment', () => {
-  const skill = fs.readFileSync(path.join(__dirname, '..', 'skills', 'cloudmeet-gateway-help', 'SKILL.md'), 'utf8')
+  const skill = fs.readFileSync(path.join(process.env.USERPROFILE, '.config', 'opencode', 'skills', 'cloudmeet-gateway-help', 'SKILL.md'), 'utf8')
   assert.match(skill, /A bare `@cloudmeet-gateway-help` is authorization for exactly one release workflow run/)
   assert.match(skill, /status-only requests are read-only/i)
   assert.match(skill, /gateway-release\.yml/)
@@ -71,4 +84,7 @@ test('repository skill authorizes only the workflow release path and asks before
   assert.match(skill, /ask whether the user wants deployment/)
   assert.match(skill, /Never create or push release tags directly/)
   assert.match(skill, /Never deploy automatically/)
+  assert.match(skill, /version ledger/i)
+  assert.match(skill, /GitHub automatically creates a tag/i)
+  assert.match(skill, /retrying that same GitHub run reuses the same allocated version/i)
 })
