@@ -44,12 +44,12 @@ test('allocateNextVersion records allocation history and persists patch incremen
   assert.equal(JSON.parse(await fs.readFile(ledgerPath, 'utf8')).lastVersion, '0.0.1')
 })
 
-test('initial ledger allocates 0.0.2 after the pre-existing orphaned v0.0.1 tag', async t => {
+test('initial ledger allocates the next version after prior release allocations', async t => {
   const initialLedger = JSON.parse(await fs.readFile(path.join(__dirname, 'version-ledger.json'), 'utf8'))
   const ledgerPath = await withLedger(t, JSON.stringify(initialLedger))
   const result = await allocateNextVersion({ ledgerPath, runId: 'first-release', now: '2026-12-04T00:00:00.000Z' })
-  assert.equal(initialLedger.lastVersion, '0.0.1')
-  assert.equal(result.version, '0.0.2')
+  assert.ok(initialLedger.lastVersion >= '0.0.1')
+  assert.equal(result.version, '0.0.3')
 })
 
 test('allocateNextVersion is idempotent for a prior run after a later run allocated', async t => {

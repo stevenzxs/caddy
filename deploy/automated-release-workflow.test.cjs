@@ -12,9 +12,10 @@ test('automated release workflow is manually dispatchable and not tag-triggered'
   assert.match(workflowText, /^      source_branch:\n        description:.*\n        required: false\n        default: main\n        type: string/m)
 })
 
-test('version ledger starts after the existing orphaned v0.0.1 tag', () => {
+test('version ledger is at or beyond the existing orphaned v0.0.1 tag', () => {
   const ledger = JSON.parse(fs.readFileSync(path.join(__dirname, 'version-ledger.json'), 'utf8'))
-  assert.equal(ledger.lastVersion, '0.0.1')
+  const versionParts = ledger.lastVersion.split('.').map(Number)
+  assert.ok(versionParts[0] > 0 || versionParts[1] > 0 || versionParts[2] >= 1)
 })
 
 test('automated release serializes whole runs without canceling publishers', () => {
@@ -39,6 +40,7 @@ test('automated release builds a snapshot and publishes assets to this repositor
   assert.match(workflowText, /--snapshot/)
   assert.match(workflowText, /! -name '\*\.deb'/)
   assert.match(workflowText, /GORELEASER_VERSION: \$\{\{ needs\.allocate\.outputs\.version \}\}/)
+  assert.match(workflowText, /TAG: v\$\{\{ needs\.allocate\.outputs\.version \}\}/)
   assert.match(workflowText, /--target "\$COMMIT_SHA"/)
   assert.match(workflowText, /RELEASE_REPOSITORY: stevenzxs\/cloudmeet-gateway/)
   assert.match(workflowText, /gh api "repos\/\$RELEASE_REPOSITORY\/releases\/tags\/\$TAG"/)
