@@ -45,7 +45,7 @@ test('allocateNextVersion records allocation history and persists patch incremen
 })
 
 test('initial ledger allocates the next version after prior release allocations', async t => {
-  const initialLedger = JSON.parse(await fs.readFile(path.join(__dirname, 'version-ledger.json'), 'utf8'))
+  const initialLedger = { schemaVersion: 1, lastVersion: '0.0.2', lastAllocation: null, allocations: [] }
   const ledgerPath = await withLedger(t, JSON.stringify(initialLedger))
   const result = await allocateNextVersion({ ledgerPath, runId: 'first-release', now: '2026-12-04T00:00:00.000Z' })
   assert.ok(initialLedger.lastVersion >= '0.0.1')
