@@ -157,20 +157,10 @@ jobs:
           CADDY_MODULE_VERSION: v2.0.0
           COSIGN_EXPERIMENTAL: 1
 
-      - name: Create release notes
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.allocate.outputs.version }}
-          COMMIT_SHA: ${{ steps.source.outputs.sha }}
-          NOTES_FILE: ${{ runner.temp }}/release-notes.md
-          GITHUB_REPOSITORY: stevenzxs/cloudmeet-gateway
-        run: .github/scripts/release-notes.sh "v$VERSION" "$COMMIT_SHA" "" > "$NOTES_FILE"
-
       - name: Prepare release assets artifact
         run: |
           mkdir -p release-upload
           find dist -maxdepth 1 -type f -exec cp {} release-upload/ \;
-          cp "${{ runner.temp }}/release-notes.md" release-upload/release-notes.md
 
       - name: Store release assets artifact
         uses: actions/upload-artifact@v4
@@ -204,6 +194,15 @@ jobs:
           name: gateway-release-${{ needs.allocate.outputs.version }}
           path: release-assets
 
+      - name: Create release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.allocate.outputs.version }}
+          COMMIT_SHA: ${{ needs.build.outputs.commit_sha }}
+          NOTES_FILE: ${{ runner.temp }}/release-notes.md
+          GITHUB_REPOSITORY: stevenzxs/cloudmeet-gateway
+        run: .github/scripts/release-notes.sh "v$VERSION" "$COMMIT_SHA" "" > "$NOTES_FILE"
+
       - name: Publish or verify GitHub Release
         id: publish
         env:
@@ -215,7 +214,7 @@ jobs:
         run: |
           TAG="v$VERSION"
           mapfile -t ASSETS < <(find release-assets -maxdepth 1 -type f ! -name '*.deb' ! -name 'release-notes.md' -print | sort)
-          NOTES_FILE=release-assets/release-notes.md
+          NOTES_FILE="$RUNNER_TEMP/release-notes.md"
           if ((${#ASSETS[@]} == 0)); then
             echo "No Gateway release assets were generated"
             exit 1
