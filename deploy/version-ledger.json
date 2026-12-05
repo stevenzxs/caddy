@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "lastVersion": "0.0.5",
+  "lastVersion": "0.0.6",
   "lastAllocation": {
-    "runId": "47477568990",
-    "allocatedAt": "2026-12-05T04:14:47.950Z"
+    "runId": "47478792700",
+    "allocatedAt": "2026-12-05T04:28:14.849Z"
   },
   "allocations": [
     {
@@ -29,6 +29,12 @@
       "allocatedAt": "2026-12-05T04:14:47.950Z",
       "version": "0.0.5",
       "commitSha": "caa36d4b76c5245433c1ecea9b2d8d801c99829c"
+    },
+    {
+      "runId": "47478792700",
+      "allocatedAt": "2026-12-05T04:28:14.849Z",
+      "version": "0.0.6",
+      "commitSha": "54bcfaa361d4eac218473ca265c6060afd32dde6"
     }
   ]
 }
