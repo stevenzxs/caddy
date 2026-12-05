@@ -170,8 +170,103 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  publish-image:
+    needs: allocate
+    name: Publish GHCR image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.image.outputs.image }}
+      digest: ${{ steps.build-push.outputs.digest }}
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        with:
+          egress-policy: audit
+
+      - name: Checkout requested source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit_sha }}
+          fetch-depth: 0
+
+      - name: Verify commit belongs to selected branch
+        env:
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          SOURCE_BRANCH: ${{ inputs.source_branch }}
+        run: |
+          git fetch origin "$SOURCE_BRANCH"
+          if ! git merge-base --is-ancestor "$COMMIT_SHA" FETCH_HEAD; then
+            echo "Requested commit is not reachable from $SOURCE_BRANCH"
+            exit 1
+          fi
+          ACTUAL_SHA=$(git rev-parse HEAD)
+          if [[ "$ACTUAL_SHA" != "$COMMIT_SHA" ]]; then
+            echo "Checkout SHA mismatch: expected $COMMIT_SHA, got $ACTUAL_SHA"
+            exit 1
+          fi
+
+      - name: Set image name
+        id: image
+        run: echo "image=ghcr.io/stevenzxs/cloudmeet-gateway" >> "$GITHUB_OUTPUT"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Docker image metadata
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/stevenzxs/cloudmeet-gateway
+          tags: |
+            type=raw,value=${{ needs.allocate.outputs.version }}
+            type=raw,value=v${{ needs.allocate.outputs.version }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/stevenzxs/cloudmeet-gateway
+            org.opencontainers.image.revision=${{ inputs.commit_sha }}
+            org.opencontainers.image.version=${{ needs.allocate.outputs.version }}
+
+      - name: Build and push multi-platform image
+        id: build-push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            SOURCE_COMMIT=${{ inputs.commit_sha }}
+            CADDY_VERSION=${{ needs.allocate.outputs.version }}
+
+      - name: Record image reference
+        env:
+          IMAGE: ghcr.io/stevenzxs/cloudmeet-gateway
+          VERSION: ${{ needs.allocate.outputs.version }}
+          DIGEST: ${{ steps.build-push.outputs.digest }}
+        run: |
+          {
+            echo "### Container image"
+            echo "- Tag: \`${IMAGE}:${VERSION}\` (also \`${IMAGE}:v${VERSION}\`)"
+            echo "- Immutable digest: \`${IMAGE}@${DIGEST}\`"
+            echo "- Platforms: \`linux/amd64\`, \`linux/arm64\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   publish:
-    needs: [allocate, build]
+    needs: [allocate, build, publish-image]
     name: Publish GitHub Release
     runs-on: ubuntu-latest
     permissions:
@@ -203,6 +298,22 @@ jobs:
           GITHUB_REPOSITORY: stevenzxs/cloudmeet-gateway
         run: .github/scripts/release-notes.sh "v$VERSION" "$COMMIT_SHA" "" > "$NOTES_FILE"
 
+      - name: Append container image details to release notes
+        env:
+          IMAGE: ${{ needs.publish-image.outputs.image }}
+          DIGEST: ${{ needs.publish-image.outputs.digest }}
+          VERSION: ${{ needs.allocate.outputs.version }}
+          NOTES_FILE: ${{ runner.temp }}/release-notes.md
+        run: |
+          {
+            echo ""
+            echo "## Container image"
+            echo ""
+            echo "- \`${IMAGE}:${VERSION}\` (also \`${IMAGE}:v${VERSION}\`)"
+            echo "- Immutable digest: \`${IMAGE}@${DIGEST}\`"
+            echo "- Platforms: \`linux/amd64\`, \`linux/arm64\`"
+          } >> "$NOTES_FILE"
+
       - name: Publish or verify GitHub Release
         id: publish
         env:
@@ -211,6 +322,8 @@ jobs:
           COMMIT_SHA: ${{ needs.build.outputs.commit_sha }}
           ALLOCATION_COMMIT_SHA: ${{ needs.allocate.outputs.allocation_commit_sha }}
           RELEASE_REPOSITORY: stevenzxs/cloudmeet-gateway
+          IMAGE: ${{ needs.publish-image.outputs.image }}
+          IMAGE_DIGEST: ${{ needs.publish-image.outputs.digest }}
         run: |
           TAG="v$VERSION"
           mapfile -t ASSETS < <(find release-assets -maxdepth 1 -type f ! -name '*.deb' ! -name 'release-notes.md' -print | sort)
@@ -244,6 +357,8 @@ jobs:
             echo "- Source commit: $COMMIT_SHA"
             echo "- Version ledger commit: $ALLOCATION_COMMIT_SHA"
             echo "- Release: $URL"
+            echo "- Container image: \`${IMAGE}:${VERSION}\` (also \`${IMAGE}:v${VERSION}\`)"
+            echo "- Immutable image digest: \`${IMAGE}@${IMAGE_DIGEST}\`"
             echo "- Note: GitHub creates the tag automatically for a Release; this workflow does not push tags."
           } >> "$GITHUB_STEP_SUMMARY"
 

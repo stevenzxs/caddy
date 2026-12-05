@@ -216,7 +216,7 @@ Per [CONTRIBUTING.md](.github/CONTRIBUTING.md), AI-assisted contributions (which
 
 ## Releases
 
-Only the controlled [`gateway-release.yml`](.github/workflows/gateway-release.yml) workflow may allocate a Gateway version, create/push its version tag, build assets, and publish the GitHub Release. An explicit maintainer request authorizes dispatching that workflow once; agents must not create/push release tags or GitHub Releases directly, dispatch duplicate runs, or deploy automatically. After terminal workflow success, verify the Release exists and report its URL before asking whether deployment is requested. Status-only requests are read-only.
+Only the controlled [`gateway-release.yml`](.github/workflows/gateway-release.yml) workflow may allocate a Gateway version, create/push its version tag, build assets, publish the `ghcr.io/stevenzxs/cloudmeet-gateway` container image, and publish the GitHub Release. An explicit maintainer request authorizes dispatching that workflow once; agents must not create/push release tags, GitHub Releases, or GHCR images directly, dispatch duplicate runs, or deploy automatically. After terminal workflow success, verify the Release exists and report its URL and immutable image digest before asking whether deployment is requested. Status-only requests are read-only.
 
 ## Other Guidelines
 

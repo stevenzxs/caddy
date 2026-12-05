@@ -1,0 +1,26 @@
+# Keep the Docker build context minimal: the runtime image only ships the
+# caddy binary, and the build stage only needs Go sources.
+.git
+.github
+.idea
+.vscode
+.superpowers
+*.log
+
+# Local Caddy configuration must never leak into the build context.
+Caddyfile
+Caddyfile.*
+
+# Build artifacts and vendored dependencies are regenerated inside the build.
+dist
+caddy-build
+caddy-dist
+vendor
+node_modules
+
+# Repository material that is not Go source.
+docs
+skills
+deploy
+Dockerfile
+.dockerignore
