@@ -88,7 +88,15 @@ async function withLedgerLock(ledgerPath, operation) {
         throw statError
       })
       if (lockContent === null) continue
-      const { pid, createdAt } = JSON.parse(lockContent)
+      let lockData
+      try {
+        lockData = JSON.parse(lockContent)
+      } catch (parseError) {
+        if (!(parseError instanceof SyntaxError)) throw parseError
+        await new Promise(resolve => setTimeout(resolve, 10))
+        continue
+      }
+      const { pid, createdAt } = lockData
       if (!Number.isInteger(pid) || !Number.isFinite(createdAt)) throw new Error('Invalid version ledger lock file')
       let alive = true
       try {

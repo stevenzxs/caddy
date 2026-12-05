@@ -20,7 +20,7 @@ before:
     - /bin/sh -c 'mv /tmp/buildenv_*/*.syso caddy-build'
     # GoReleaser doesn't seem to offer {{.Tag}} at this stage, so we have to embed it into the env
     # so we run: TAG=$(git describe --abbrev=0) goreleaser release --rm-dist --skip-publish --skip-validate
-    - go mod edit -require=github.com/caddyserver/caddy/v2@{{.Env.TAG}} ./caddy-build/go.mod
+    - go mod edit -require=github.com/caddyserver/caddy/v2@{{.Env.CADDY_MODULE_VERSION}} ./caddy-build/go.mod
     # Build against the checked-out source: Gateway's v0.0.x release tags are
     # not upstream Caddy module versions and therefore cannot be fetched.
     - go mod edit -replace=github.com/caddyserver/caddy/v2=.. ./caddy-build/go.mod
