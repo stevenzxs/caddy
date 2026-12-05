@@ -29,6 +29,8 @@ test('release allocates from the committed ledger and preserves run allocation o
   assert.match(workflowText, /permissions:[\s\S]*?contents: write/)
   assert.match(workflowText, /contents: write/)
   assert.match(workflowText, /name: Validate requested source before allocation[\s\S]*?name: Allocate release version/)
+  assert.equal((workflowText.match(/git merge-base --is-ancestor \"\$COMMIT_SHA\" FETCH_HEAD/g) ?? []).length, 2)
+  assert.doesNotMatch(workflowText, /git merge-base --is-ancestor \"\$COMMIT_SHA\" \"origin\/\$SOURCE_BRANCH\"/)
   assert.match(workflowText, /allocation_commit_sha: \$\{\{ steps\.commit\.outputs\.allocation_commit_sha \}\}/)
   assert.match(workflowText, /name: Commit allocated version[\s\S]*?git push origin HEAD:main[\s\S]*?build:/)
   assert.doesNotMatch(workflowText, /git fetch --tags|git tag -l|git rev-parse "\$TAG"/)

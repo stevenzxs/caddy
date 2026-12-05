@@ -59,7 +59,7 @@ jobs:
             exit 1
           fi
           git fetch origin "$SOURCE_BRANCH"
-          if ! git merge-base --is-ancestor "$COMMIT_SHA" "origin/$SOURCE_BRANCH"; then
+          if ! git merge-base --is-ancestor "$COMMIT_SHA" FETCH_HEAD; then
             echo "Requested commit is not reachable from $SOURCE_BRANCH"
             exit 1
           fi
@@ -118,7 +118,7 @@ jobs:
           SOURCE_BRANCH: ${{ inputs.source_branch }}
         run: |
           git fetch origin "$SOURCE_BRANCH"
-          if ! git merge-base --is-ancestor "$COMMIT_SHA" "origin/$SOURCE_BRANCH"; then
+          if ! git merge-base --is-ancestor "$COMMIT_SHA" FETCH_HEAD; then
             echo "Requested commit is not reachable from $SOURCE_BRANCH"
             exit 1
           fi
